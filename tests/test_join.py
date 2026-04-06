@@ -35,7 +35,7 @@ def test_smart_join_basic(audio_chunks, temp_dir):
     assert os.path.exists(output_path)
     
     joined = AudioSegment.from_file(output_path)
-    assert len(joined) == 2500  5 chunks × 500ms
+    assert len(joined) == 2500  # 5 chunks * 500ms
 
 def test_smart_join_no_input_dir(temp_dir):
     result = smart_join("nonexistent", temp_dir)

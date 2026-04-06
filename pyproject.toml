@@ -10,4 +10,4 @@ preview = true
 
 [tool.ruff.lint.isort]
 known-first-party = ["smart_slice", "smart_join"]
-combine-imports = true
+combine-as-imports = true

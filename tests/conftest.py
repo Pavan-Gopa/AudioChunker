@@ -22,9 +22,9 @@ def setup_test_env():
         if fmt == "wav":
             segment.export(str(test_dir / f"test.{fmt}"), format=fmt)
         else:
-            # Mock export for non-wav formats that need ffmpeg
-            with patch('pydub.AudioSegment.export') as mock_export:
-                mock_export.return_value = None
+            with patch('subprocess.Popen') as mock_popen:
+                mock_popen.return_value.communicate.return_value = (b'', b'')
+                mock_popen.return_value.returncode = 0
                 segment.export(str(test_dir / f"test.{fmt}"), format=fmt)
     
     yield

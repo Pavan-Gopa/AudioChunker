@@ -67,8 +67,11 @@ def test_smart_join_handles_mixed_formats(tmp_path, temp_dir):
                 mock_export.return_value = None
                 segment.export(str(chunk_dir / f"test.{fmt}"), format=fmt)
     
-    with patch('pydub.AudioSegment.from_file') as mock_load:
+    with patch('pydub.AudioSegment.from_file') as mock_load, \
+         patch('subprocess.Popen') as mock_popen:
         mock_load.side_effect = lambda path, *args, **kwargs: AudioSegment.silent(duration=500)
+        mock_popen.return_value.communicate.return_value = (b'', b'')
+        mock_popen.return_value.returncode = 0
         result = smart_join(str(chunk_dir), temp_dir, "joined.wav")
     assert result == 0
     joined = AudioSegment.from_file(os.path.join(temp_dir, "joined.wav"))

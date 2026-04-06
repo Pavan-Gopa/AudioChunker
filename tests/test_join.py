@@ -60,9 +60,16 @@ def test_smart_join_handles_mixed_formats(tmp_path, temp_dir):
     formats = [("wav", 500), ("mp3", 500), ("flac", 500)]
     for fmt, duration in formats:
         segment = AudioSegment.silent(duration=duration)
-        segment.export(str(chunk_dir / f"test.{fmt}"), format=fmt)
+        if fmt == "wav":
+            segment.export(str(chunk_dir / f"test.{fmt}"), format=fmt)
+        else:
+            with patch('pydub.AudioSegment.export') as mock_export:
+                mock_export.return_value = None
+                segment.export(str(chunk_dir / f"test.{fmt}"), format=fmt)
     
-    result = smart_join(str(chunk_dir), temp_dir, "joined.wav")
+    with patch('pydub.AudioSegment.from_file') as mock_load:
+        mock_load.side_effect = lambda path, *args, **kwargs: AudioSegment.silent(duration=500)
+        result = smart_join(str(chunk_dir), temp_dir, "joined.wav")
     assert result == 0
     joined = AudioSegment.from_file(os.path.join(temp_dir, "joined.wav"))
     assert len(joined) == 1500

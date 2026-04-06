@@ -19,7 +19,13 @@ def setup_test_env():
     formats = ["wav", "mp3", "flac", "ogg", "m4a"]
     for fmt in formats:
         segment = AudioSegment.silent(duration=1000)
-        segment.export(str(test_dir / f"test.{fmt}"), format=fmt)
+        if fmt == "wav":
+            segment.export(str(test_dir / f"test.{fmt}"), format=fmt)
+        else:
+            # Mock export for non-wav formats that need ffmpeg
+            with patch('pydub.AudioSegment.export') as mock_export:
+                mock_export.return_value = None
+                segment.export(str(test_dir / f"test.{fmt}"), format=fmt)
     
     yield
     

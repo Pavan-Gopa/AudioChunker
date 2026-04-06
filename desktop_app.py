@@ -278,7 +278,7 @@ class AudioChunkerApp(QMainWindow):
         
         join_layout.addWidget(QLabel("Input Folder:"))
         join_in_h = QHBoxLayout()
-      self.join_in_input = QLineEdit(self.history.get("join_in", ""))
+        self.join_in_input = QLineEdit(self.history.get("join_in", ""))
         self.join_in_input.setPlaceholderText("Browse for chunks...")
         btn_open_join_in = self.create_dir_browse_button(self.join_in_input)
         join_in_h.addWidget(self.join_in_input)

@@ -15,6 +15,8 @@ def prepare_rvc_dataset(input_file, output_dir, keep_silence=True, target_length
     if not output_dir.strip():
         print(f"❌ Error: Output directory cannot be empty")
         return
+    
+    try:
         audio = AudioSegment.from_file(input_file)
     except Exception as e:
         print(f"❌ Error loading audio: {e}")

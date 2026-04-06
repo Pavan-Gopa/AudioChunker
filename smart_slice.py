@@ -2,7 +2,7 @@ import os
 from pydub import AudioSegment
 from pydub.silence import split_on_silence
 
-def prepare_rvc_dataset(input_file, output_dir, keep_silence=True, target_length_ms=120000, silence_thresh=-16):
+def prepare_rvc_dataset(input_file, output_dir, keep_silence=True, target_length_ms=120000, silence_thresh=-16, min_silence_len=400):
     if not input_file or not os.path.exists(input_file):
         print(f"❌ Error: Input file not found: {input_file}")
         return
@@ -10,11 +10,6 @@ def prepare_rvc_dataset(input_file, output_dir, keep_silence=True, target_length
     supported_formats = ('.wav', '.mp3', '.m4a', '.flac', '.ogg', '.mp4')
     if not input_file.lower().endswith(supported_formats):
         print(f"❌ Error: Unsupported audio format. Use: {', '.join(supported_formats)}")
-        return
-    
-    if not output_dir.strip():
-        print(f"❌ Error: Output directory cannot be empty")
-        return}")
         return
     
     if not output_dir.strip():
@@ -29,7 +24,7 @@ def prepare_rvc_dataset(input_file, output_dir, keep_silence=True, target_length
     # Silence detection settings
     chunks = split_on_silence(
         audio,
-        min_silence_len=400,            
+        min_silence_len=min_silence_len,            
         silence_thresh=silence_thresh, 
         keep_silence=keep_silence               
     )

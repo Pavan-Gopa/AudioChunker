@@ -138,69 +138,6 @@ class AudioChunkerApp(QMainWindow):
         
         # Join inputs
         
-        # Load history
-        self.setStyleSheet("""
-            QMainWindow, QWidget { 
-                background-color: #1e1e2e; 
-                color: #cdd6f4;
-                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial;
-            }
-            QGroupBox {
-                border: 1px solid #313244;
-                border-radius: 8px;
-                margin-top: 15px;
-                font-weight: bold;
-                padding-top: 15px;
-                background-color: #181825;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px;
-            }
-            QLineEdit {
-                background-color: #11111b;
-                border: 1px solid #45475a;
-                border-radius: 4px;
-                padding: 8px;
-                color: #cdd6f4;
-                font-size: 13px;
-            }
-            QPushButton {
-                background-color: #89b4fa;
-                color: #11111b;
-                border: none;
-                border-radius: 6px;
-                padding: 10px 16px;
-                font-weight: bold;
-                font-size: 13px;
-            }
-            QPushButton:hover {
-                background-color: #b4befe;
-            }
-            QPushButton:disabled {
-                background-color: #45475a;
-                color: #a6adc8;
-            }
-            QPushButton#btnFolder {
-                background-color: #313244;
-                color: #cdd6f4;
-                padding: 8px;
-            }
-            QPushButton#btnFolder:hover {
-                background-color: #45475a;
-            }
-            QTextEdit {
-                background-color: #11111b;
-                border: 1px solid #313244;
-                border-radius: 6px;
-                color: #a6e3a1;
-                font-family: 'SF Mono', 'Menlo', monospace;
-                font-size: 12px;
-                padding: 5px;
-            }
-        """)
-
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
         main_layout = QVBoxLayout(central_widget)
@@ -347,6 +284,11 @@ class AudioChunkerApp(QMainWindow):
         join_in_h.addWidget(self.join_in_input)
         join_in_h.addWidget(btn_open_join_in)
         join_layout.addLayout(join_in_h)
+        
+        join_layout.addWidget(QLabel("Output Filename:"))
+        self.join_filename_input = QLineEdit("final_audio.wav")
+        self.join_filename_input.setPlaceholderText("e.g. final_audio.wav")
+        join_layout.addWidget(self.join_filename_input)
         
         join_layout.addWidget(QLabel("Output Base Folder:"))
         join_out_h = QHBoxLayout()
@@ -546,12 +488,13 @@ class AudioChunkerApp(QMainWindow):
             keep_sil_val = int(self.slider_silence.value() / 2)
             
         silence_thresh = self.slider_thresh.value()
+        min_silence_len = self.slider_silence.value()
         
         # Target length is in seconds from slider, script expects ms
         target_len_ms = self.slider_size.value() * 1000
             
         # Execute python function directly (no subprocess needed!)
-        self.worker = WorkerThread(smart_slice.prepare_rvc_dataset, in_file, out_folder, keep_sil_val, target_len_ms, silence_thresh)
+        self.worker = WorkerThread(smart_slice.prepare_rvc_dataset, in_file, out_folder, keep_sil_val, target_len_ms, silence_thresh, min_silence_len)
         self.worker.finished_signal.connect(self.process_finished)
         self.worker.start()
 

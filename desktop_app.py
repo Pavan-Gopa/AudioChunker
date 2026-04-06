@@ -127,6 +127,11 @@ class AudioChunkerApp(QMainWindow):
         # Load history
         self.history = self.load_history()
         
+        # Auto-load chunks from history if available
+        slice_out = self.history.get("slice_out")
+        if slice_out:
+            self.load_chunks_for_preview(slice_out)
+        
         # Slice inputs
         self.slice_in_input = QLineEdit(self.history.get("slice_in", ""))
         self.slice_in_input.setPlaceholderText("Use folder icon to browse...")
@@ -445,7 +450,22 @@ class AudioChunkerApp(QMainWindow):
         QTimer.singleShot(5000, lambda: banner.setHidden(True))
     
     def load_chunks_for_preview(self, folder):
-        if not folder or not os.path.exists(folder):
+        if not folder:
+            self.chunks = []
+            self.current_chunk_idx = -1
+            self.lbl_chunks_status.setText("No output folder specified")
+            self.lbl_chunk_name.setText("No chunk selected")
+            self.btn_prev.setEnabled(False)
+            self.btn_next.setEnabled(False)
+            return
+        
+        if not os.path.exists(folder):
+            self.chunks = []
+            self.current_chunk_idx = -1
+            self.lbl_chunks_status.setText(f"Folder not found: {os.path.basename(folder)}")
+            self.lbl_chunk_name.setText("No chunk selected")
+            self.btn_prev.setEnabled(False)
+            self.btn_next.setEnabled(False)
             return
         
         self.chunks = sorted([
@@ -520,9 +540,13 @@ class AudioChunkerApp(QMainWindow):
     def process_finished(self, code):
         if code == 0:
             print(f"\n--- Process completed successfully! ---")
+            # Only auto-load chunks for slice operation (not join)
             if hasattr(self, "slice_out_input"):
                 out_folder = self.slice_out_input.text().strip()
-                self.load_chunks_for_preview(out_folder)
+                if out_folder:
+                    self.load_chunks_for_preview(out_folder)
+        elif code == -1:
+            print(f"\n--- Process failed ---")
         self.btn_slice.setEnabled(True)
         self.btn_join.setEnabled(True)
         self.worker = None

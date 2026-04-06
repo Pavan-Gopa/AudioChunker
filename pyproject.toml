@@ -4,7 +4,7 @@ line-length = 120
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "N", "B", "SIM"]
-ignore = ["E501", "I203"]
+ignore = ["E501"]
 fixable = ["ALL"]
 preview = true
 

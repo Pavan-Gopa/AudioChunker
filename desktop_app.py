@@ -430,7 +430,7 @@ class AudioChunkerApp(QMainWindow):
     def update_duration(self, duration):
         pass
 
-   def update_play_button_text(self, state):
+    def update_play_button_text(self, state):
         if state == QMediaPlayer.PlaybackState.PlayingState:
             self.btn_play.setText("Pause")
         else:
@@ -498,7 +498,7 @@ class AudioChunkerApp(QMainWindow):
         self.worker.finished_signal.connect(self.process_finished)
         self.worker.start()
 
-   def run_join(self):
+    def run_join(self):
         in_folder = self.join_in_input.text().strip()
         out_folder = self.join_out_input.text().strip()
         filename = self.join_filename_input.text().strip() or "final_audio.wav"

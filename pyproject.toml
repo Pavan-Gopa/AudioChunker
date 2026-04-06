@@ -1,0 +1,20 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "N", "B", "SIM"]
+ignore = ["E501", "I203"]
+fixable = ["ALL"]
+preview = true
+
+[tool.ruff.lint.isort]
+known-first-party = ["smart_slice", "smart_join"]
+combine-imports = true
+```
+
+And add a pre-commit hook:
+
+.pre-commit-config.yaml
+```yaml
+<<<<<<< SEARCH

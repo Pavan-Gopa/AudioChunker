@@ -1,6 +1,7 @@
 import os
 import sys
 import pytest
+from unittest.mock import patch
 from pathlib import Path
 
 # Add project root to PYTHONPATH for tests

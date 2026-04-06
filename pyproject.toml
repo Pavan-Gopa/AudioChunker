@@ -11,10 +11,3 @@ preview = true
 [tool.ruff.lint.isort]
 known-first-party = ["smart_slice", "smart_join"]
 combine-imports = true
-```
-
-And add a pre-commit hook:
-
-.pre-commit-config.yaml
-```yaml
-<<<<<<< SEARCH

@@ -11,7 +11,8 @@ def mock_audio():
     
     # Create "content" segments (loud enough to not be silence)
     def make_content(duration_ms):
-        return AudioSegment.silent(duration=duration_ms).set_frame_rate(44100).set_channels(1).set_sample_width(2)
+        # Use a loud sine wave instead of silence
+        return AudioSegment.silent(duration=duration_ms).set_frame_rate(44100).set_channels(1).set_sample_width(2).apply_gain(20)
     
     # Overlay content at specific positions with gaps between
     # Chunk 1: 500-1500ms

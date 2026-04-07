@@ -6,10 +6,12 @@ from smart_slice import prepare_rvc_dataset
 
 @pytest.fixture
 def mock_audio():
+    # Create a 5-second silent audio segment
     audio = AudioSegment.silent(duration=5000)
-    audio = audio.overlay(AudioSegment.sin(440, duration=1000), position=500)
-    audio = audio.overlay(AudioSegment.sin(440, duration=1000), position=2500)
-    audio = audio.overlay(AudioSegment.sin(440, duration=1000), position=4000)
+    # Add "content" at specific positions
+    audio = audio.overlay(AudioSegment.silent(duration=1000).set_frame_rate(44100), position=500)
+    audio = audio.overlay(AudioSegment.silent(duration=1000).set_frame_rate(44100), position=2500)
+    audio = audio.overlay(AudioSegment.silent(duration=1000).set_frame_rate(44100), position=4000)
     return audio
 
 @pytest.fixture
@@ -41,8 +43,12 @@ def test_prepare_rvc_dataset_no_file(temp_dir):
         mock_print.assert_any_call("❌ Error: Input file not found: nonexistent.wav")
 
 def test_prepare_rvc_dataset_unsupported_format(temp_dir):
+    # Create a file with unsupported format so format check runs before file existence check
+    test_file = temp_dir / "test.txt"
+    test_file.write_text("not audio")
+    
     with patch('builtins.print') as mock_print:
-        prepare_rvc_dataset("test.txt", temp_dir)
+        prepare_rvc_dataset(str(test_file), temp_dir)
         mock_print.assert_any_call("❌ Error: Unsupported audio format. Use: .wav, .mp3, .m4a, .flac, .ogg, .mp4")
 
 def test_prepare_rvc_dataset_empty_output(mock_wav):

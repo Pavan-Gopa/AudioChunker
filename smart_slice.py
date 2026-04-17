@@ -7,8 +7,6 @@ from logger_config import get_logger
 
 logger = get_logger(__name__)
 AUDIO_EXTENSIONS = (".wav", ".mp3", ".m4a", ".flac", ".ogg", ".mp4")
-CUT_MODE_SOFT = "soft"
-CUT_MODE_HARD = "hard"
 
 # How far (as fraction of target_length) to search for a quiet cut point.
 # 0.5 means ±50 % of target chunk length.
@@ -17,12 +15,10 @@ _SEARCH_RADIUS_FRACTION = 0.5
 # Energy-analysis window in milliseconds.
 _ENERGY_WINDOW_MS = 20
 
-# Soft mode still needs a deeper quiet core, not just a brief dip in loudness.
-_SOFT_SILENCE_CORE_DB_MARGIN = 6
-
-# Require a real digital-zero core before allowing a cut.
+# Hidden guard: a valid pause still needs a deeper quiet core,
+# not just a brief dip in loudness.
+_SILENCE_CORE_DB_MARGIN = 6
 _DIGITAL_SILENCE_DBFS = -119.0
-_MIN_ABSOLUTE_SILENCE_MS = 400
 
 
 def build_output_folder_name(input_file):
@@ -47,15 +43,6 @@ def clear_previous_chunks(folder):
                 logger.warning("Failed to remove stale chunk file %s: %s", entry_path, exc)
 
 
-def _normalize_cut_mode(cut_mode):
-    mode = (cut_mode or CUT_MODE_SOFT).strip().lower()
-    if mode in (CUT_MODE_SOFT, CUT_MODE_HARD):
-        return mode
-
-    logger.warning("Unknown cut mode %r; defaulting to %s.", cut_mode, CUT_MODE_SOFT)
-    return CUT_MODE_SOFT
-
-
 # ─────────────────────────────────────────────────────────────────────
 #  Energy helpers
 # ─────────────────────────────────────────────────────────────────────
@@ -75,22 +62,12 @@ def _compute_energy_profile(audio, window_ms=_ENERGY_WINDOW_MS):
     return profile
 
 
-def _required_core_ms(min_silence_ms, cut_mode, window_ms):
-    if cut_mode == CUT_MODE_HARD:
-        return max(min_silence_ms, _MIN_ABSOLUTE_SILENCE_MS)
+def _required_core_ms(min_silence_ms, window_ms):
     return max(min_silence_ms, window_ms * 6)
 
 
-def _core_threshold_db(silence_thresh_db, cut_mode):
-    if cut_mode == CUT_MODE_HARD:
-        return _DIGITAL_SILENCE_DBFS
-    return silence_thresh_db - _SOFT_SILENCE_CORE_DB_MARGIN
-
-
-def _edge_trim_threshold_db(silence_thresh_db, cut_mode):
-    if cut_mode == CUT_MODE_HARD:
-        return _DIGITAL_SILENCE_DBFS
-    return silence_thresh_db
+def _core_threshold_db(silence_thresh_db):
+    return max(_DIGITAL_SILENCE_DBFS, silence_thresh_db - _SILENCE_CORE_DB_MARGIN)
 
 
 def _threshold_runs(windows, threshold_db, window_ms):
@@ -116,72 +93,13 @@ def _threshold_runs(windows, threshold_db, window_ms):
     return runs
 
 
-def _detect_leading_silence(audio, threshold_db, window_ms=_ENERGY_WINDOW_MS):
-    silence_ms = 0
-
-    for pos in range(0, len(audio), window_ms):
-        seg = audio[pos : pos + window_ms]
-        if len(seg) < max(1, window_ms // 2):
-            break
-
-        dbfs = seg.dBFS if seg.rms > 0 else -120.0
-        if dbfs <= threshold_db:
-            silence_ms = pos + len(seg)
-            continue
-        break
-
-    return min(silence_ms, len(audio))
-
-
-def _detect_trailing_silence(audio, threshold_db, window_ms=_ENERGY_WINDOW_MS):
-    silence_ms = 0
-
-    for pos in range(len(audio), 0, -window_ms):
-        start = max(0, pos - window_ms)
-        seg = audio[start:pos]
-        if len(seg) < max(1, window_ms // 2):
-            continue
-
-        dbfs = seg.dBFS if seg.rms > 0 else -120.0
-        if dbfs <= threshold_db:
-            silence_ms += len(seg)
-            continue
-        break
-
-    return min(silence_ms, len(audio))
-
-
-def _limit_edge_silence(chunk, max_keep_ms, threshold_db, trim_leading, trim_trailing):
-    if max_keep_ms is None:
-        return chunk
-
-    start_ms = 0
-    end_ms = len(chunk)
-
-    if trim_leading:
-        leading_silence_ms = _detect_leading_silence(chunk, threshold_db)
-        start_ms = min(len(chunk), max(0, leading_silence_ms - max_keep_ms))
-
-    if trim_trailing:
-        trailing_silence_ms = _detect_trailing_silence(chunk, threshold_db)
-        end_ms = max(start_ms, len(chunk) - max(0, trailing_silence_ms - max_keep_ms))
-
-    return chunk[start_ms:end_ms]
-
-
-def _core_runs(windows, silence_thresh_db, min_silence_ms, cut_mode, window_ms):
-    required_ms = _required_core_ms(min_silence_ms, cut_mode, window_ms)
-    runs = _threshold_runs(windows, _core_threshold_db(silence_thresh_db, cut_mode), window_ms)
+def _core_runs(windows, silence_thresh_db, min_silence_ms, window_ms):
+    required_ms = _required_core_ms(min_silence_ms, window_ms)
+    runs = _threshold_runs(windows, _core_threshold_db(silence_thresh_db), window_ms)
     return [run for run in runs if run[1] - run[0] >= required_ms]
 
 
-def _find_silence_regions(
-    profile,
-    silence_thresh_db,
-    min_silence_ms,
-    cut_mode=CUT_MODE_SOFT,
-    window_ms=_ENERGY_WINDOW_MS,
-):
+def _find_silence_regions(profile, silence_thresh_db, min_silence_ms, window_ms=_ENERGY_WINDOW_MS):
     """Return qualifying silence intervals as ``(start_ms, end_ms)`` tuples."""
     if not profile:
         return []
@@ -202,7 +120,7 @@ def _find_silence_regions(
         run_len = idx - run_start
         if run_len >= min_windows:
             run_windows = profile[run_start:idx]
-            if _core_runs(run_windows, silence_thresh_db, min_silence_ms, cut_mode, window_ms):
+            if _core_runs(run_windows, silence_thresh_db, min_silence_ms, window_ms):
                 start_ms = profile[run_start][0]
                 end_ms = profile[idx - 1][0] + window_ms
                 regions.append((start_ms, end_ms))
@@ -212,12 +130,50 @@ def _find_silence_regions(
         run_len = len(silent_mask) - run_start
         if run_len >= min_windows:
             run_windows = profile[run_start:]
-            if _core_runs(run_windows, silence_thresh_db, min_silence_ms, cut_mode, window_ms):
+            if _core_runs(run_windows, silence_thresh_db, min_silence_ms, window_ms):
                 start_ms = profile[run_start][0]
                 end_ms = profile[-1][0] + window_ms
                 regions.append((start_ms, end_ms))
 
     return regions
+
+
+def _compress_pause_regions(
+    audio, silence_thresh_db, compress_pauses_over_ms, shorten_pauses_by_ms, window_ms=_ENERGY_WINDOW_MS
+):
+    if shorten_pauses_by_ms <= 0 or compress_pauses_over_ms <= 0 or len(audio) == 0:
+        return audio
+
+    profile = _compute_energy_profile(audio, window_ms)
+    silence_regions = _find_silence_regions(profile, silence_thresh_db, compress_pauses_over_ms, window_ms)
+    eligible_regions = [region for region in silence_regions if region[1] - region[0] >= compress_pauses_over_ms]
+
+    if not eligible_regions:
+        return audio
+
+    pieces = []
+    cursor = 0
+
+    for start_ms, end_ms in eligible_regions:
+        if start_ms < cursor:
+            continue
+
+        pause_length_ms = end_ms - start_ms
+        remove_ms = min(shorten_pauses_by_ms, pause_length_ms)
+        keep_total_ms = max(0, pause_length_ms - remove_ms)
+        keep_before_ms = keep_total_ms // 2
+        keep_after_ms = keep_total_ms - keep_before_ms
+
+        pieces.append(audio[cursor : start_ms + keep_before_ms])
+        cursor = end_ms - keep_after_ms
+
+    pieces.append(audio[cursor:])
+
+    compressed_audio = AudioSegment.empty()
+    for piece in pieces:
+        compressed_audio += piece
+
+    return compressed_audio
 
 
 def _distance_to_region(region, target_ms):
@@ -235,7 +191,6 @@ def _pick_cut_from_region(
     target_ms,
     silence_thresh_db,
     min_silence_ms,
-    cut_mode=CUT_MODE_SOFT,
     window_ms=_ENERGY_WINDOW_MS,
 ):
     """Pick the center of the best qualifying core inside the region."""
@@ -251,7 +206,7 @@ def _pick_cut_from_region(
     if not window:
         return None
 
-    core_runs = _core_runs(window, silence_thresh_db, min_silence_ms, cut_mode, window_ms)
+    core_runs = _core_runs(window, silence_thresh_db, min_silence_ms, window_ms)
     if not core_runs:
         return None
 
@@ -280,18 +235,16 @@ def _find_safe_cut(
     search_hi_ms,
     silence_thresh_db,
     min_silence_ms,
-    cut_mode=CUT_MODE_SOFT,
     cursor_ms=0,
     silence_regions=None,
     window_ms=_ENERGY_WINDOW_MS,
 ):
-    """Find the nearest valid cut according to the selected cut mode."""
+    """Find the nearest valid cut using threshold + hidden quiet-core protection."""
     if silence_regions is None:
         silence_regions = _find_silence_regions(
             profile,
             silence_thresh_db,
             min_silence_ms,
-            cut_mode,
             window_ms,
         )
 
@@ -306,7 +259,6 @@ def _find_safe_cut(
             target_ms,
             silence_thresh_db,
             min_silence_ms,
-            cut_mode,
             window_ms,
         )
         if cut is not None:
@@ -320,7 +272,6 @@ def _find_safe_cut(
             target_ms,
             silence_thresh_db,
             min_silence_ms,
-            cut_mode,
             window_ms,
         )
         if cut is not None:
@@ -337,14 +288,12 @@ def _find_safe_cut(
 def prepare_rvc_dataset(
     input_file,
     output_dir,
-    keep_silence=True,
     target_length_ms=120000,
     silence_thresh=-16,
     min_silence_len=400,
-    cut_mode=CUT_MODE_SOFT,
+    compress_pauses_over_ms=0,
+    shorten_pauses_by_ms=0,
 ):
-    cut_mode = _normalize_cut_mode(cut_mode)
-
     if not input_file.lower().endswith(AUDIO_EXTENSIONS):
         logger.error(f"Unsupported audio format. Use: {', '.join(AUDIO_EXTENSIONS)}")
         return -1
@@ -365,22 +314,22 @@ def prepare_rvc_dataset(
 
     audio_length = len(audio)  # ms
     logger.info(
-        "Audio loaded: %.1f s (dBFS=%.1f). Cut mode=%s, preserve_silence=%s, thresh=%d dB, min_len=%d ms, core>=%d ms, target≈%d s",
+        "Audio loaded: %.1f s (dBFS=%.1f). target≈%d s, threshold=%d dB, min_pause=%d ms, core>=%d ms, compress_over=%d ms, shorten_by=%d ms",
         audio_length / 1000.0,
         audio.dBFS if audio.rms > 0 else -120.0,
-        cut_mode,
-        "full" if keep_silence is True else f"<= {int(keep_silence)} ms",
+        target_length_ms // 1000,
         silence_thresh,
         min_silence_len,
-        _required_core_ms(min_silence_len, cut_mode, _ENERGY_WINDOW_MS),
-        target_length_ms // 1000,
+        _required_core_ms(min_silence_len, _ENERGY_WINDOW_MS),
+        compress_pauses_over_ms,
+        shorten_pauses_by_ms,
     )
 
     # ── Step 1: build energy profile of the whole file ────────────────
     logger.info("Building energy profile (window=%d ms)...", _ENERGY_WINDOW_MS)
     profile = _compute_energy_profile(audio, _ENERGY_WINDOW_MS)
     logger.info("Energy profile: %d windows computed.", len(profile))
-    silence_regions = _find_silence_regions(profile, silence_thresh, min_silence_len, cut_mode, _ENERGY_WINDOW_MS)
+    silence_regions = _find_silence_regions(profile, silence_thresh, min_silence_len, _ENERGY_WINDOW_MS)
     logger.info("Detected %d qualifying silence regions.", len(silence_regions))
 
     # Quick stats for debugging
@@ -423,15 +372,13 @@ def prepare_rvc_dataset(
                 s_hi,
                 silence_thresh,
                 min_silence_len,
-                cut_mode=cut_mode,
                 cursor_ms=cursor,
                 silence_regions=remaining_regions,
             )
 
             if cut is None:
                 logger.info(
-                    "No %s-mode cut found near %.1f s; leaving the tail unsplit.",
-                    cut_mode,
+                    "No safe cut found near %.1f s; leaving the tail unsplit.",
                     ideal_cut / 1000.0,
                 )
                 break
@@ -460,18 +407,15 @@ def prepare_rvc_dataset(
     # ── Step 3: slice ─────────────────────────────────────────────────
     boundaries = [0] + cut_points + [audio_length]
     output_chunks = []
-    edge_trim_threshold_db = _edge_trim_threshold_db(silence_thresh, cut_mode)
-    max_edge_silence_ms = None if keep_silence is True else max(0, int(keep_silence))
 
-    for i in range(len(boundaries) - 1):
-        chunk = audio[boundaries[i] : boundaries[i + 1]]
-        if max_edge_silence_ms is not None and len(chunk) > 0:
-            chunk = _limit_edge_silence(
+    for start_ms, end_ms in zip(boundaries, boundaries[1:], strict=False):
+        chunk = audio[start_ms:end_ms]
+        if len(chunk) > 0 and shorten_pauses_by_ms > 0 and compress_pauses_over_ms > 0:
+            chunk = _compress_pause_regions(
                 chunk,
-                max_edge_silence_ms,
-                edge_trim_threshold_db,
-                trim_leading=i > 0,
-                trim_trailing=i < len(boundaries) - 2,
+                silence_thresh,
+                compress_pauses_over_ms,
+                shorten_pauses_by_ms,
             )
         if len(chunk) > 0:
             output_chunks.append(chunk)

@@ -7,8 +7,7 @@ from pydub.generators import Sine
 
 from smart_slice import (
     _ENERGY_WINDOW_MS,
-    CUT_MODE_HARD,
-    CUT_MODE_SOFT,
+    _compress_pause_regions,
     _compute_energy_profile,
     _find_safe_cut,
     build_output_folder_name,
@@ -157,7 +156,7 @@ def test_find_safe_cut_ignores_shallow_voiced_dip():
     assert method == "silence-extended"
 
 
-def test_soft_mode_accepts_noisy_pause_but_hard_mode_requires_zero():
+def test_threshold_controls_how_strict_pause_detection_is():
     noisy_pause = _speech(500, gain_db=-30)
     audio = AudioSegment.silent(duration=8000, frame_rate=16000).set_channels(1)
     audio = audio.overlay(_speech(3000), position=0)
@@ -167,33 +166,31 @@ def test_soft_mode_accepts_noisy_pause_but_hard_mode_requires_zero():
 
     profile = _compute_energy_profile(audio, _ENERGY_WINDOW_MS)
 
-    soft_cut, soft_method = _find_safe_cut(
+    permissive_cut, permissive_method = _find_safe_cut(
         profile,
         target_ms=3250,
         search_lo_ms=2500,
         search_hi_ms=4000,
         silence_thresh_db=-16,
         min_silence_ms=200,
-        cut_mode=CUT_MODE_SOFT,
     )
-    hard_cut, hard_method = _find_safe_cut(
+    strict_cut, strict_method = _find_safe_cut(
         profile,
         target_ms=3250,
         search_lo_ms=2500,
         search_hi_ms=4000,
-        silence_thresh_db=-16,
+        silence_thresh_db=-50,
         min_silence_ms=200,
-        cut_mode=CUT_MODE_HARD,
     )
 
-    assert 3000 <= soft_cut <= 3500
-    assert soft_method == "silence"
-    assert 6500 <= hard_cut <= 7000
-    assert hard_method == "silence-extended"
+    assert 3000 <= permissive_cut <= 3500
+    assert permissive_method == "silence"
+    assert 6500 <= strict_cut <= 7000
+    assert strict_method == "silence-extended"
 
 
-def test_find_safe_cut_skips_cut_when_no_absolute_silence_exists():
-    """Without a real digital-zero pause, the algorithm must refuse to cut."""
+def test_find_safe_cut_skips_cut_when_no_pause_exists():
+    """Without a qualifying pause, the algorithm must refuse to cut."""
     profile = _compute_energy_profile(_speech(5000), _ENERGY_WINDOW_MS)
 
     cut, method = _find_safe_cut(
@@ -284,7 +281,7 @@ def test_prepare_rvc_dataset_single_chunk_when_short(tmp_path, temp_dir):
     assert result == 1
 
 
-def test_prepare_rvc_dataset_trims_edge_silence_when_preserve_disabled(tmp_path):
+def test_compress_pause_regions_removes_time_from_pause_center():
     audio = _build_pattern_audio(
         [
             ("speech", 1000),
@@ -292,47 +289,47 @@ def test_prepare_rvc_dataset_trims_edge_silence_when_preserve_disabled(tmp_path)
             ("speech", 1000),
         ]
     )
-    wav = tmp_path / "trim_edges.wav"
+
+    compressed = _compress_pause_regions(
+        audio,
+        silence_thresh_db=-16,
+        compress_pauses_over_ms=400,
+        shorten_pauses_by_ms=400,
+    )
+
+    expected = audio[:1300] + audio[1700:]
+    assert len(compressed) == len(expected) == 2600
+    assert compressed.raw_data == expected.raw_data
+
+
+def test_prepare_rvc_dataset_compresses_long_pauses(tmp_path, temp_dir):
+    audio = _build_pattern_audio(
+        [
+            ("speech", 1000),
+            ("silence", 1000),
+            ("speech", 1000),
+        ]
+    )
+    wav = tmp_path / "compress_pauses.wav"
     audio.export(str(wav), format="wav")
 
-    preserve_dir = tmp_path / "preserve"
-    trim_dir = tmp_path / "trim"
-    preserve_dir.mkdir()
-    trim_dir.mkdir()
-
-    preserve_count = prepare_rvc_dataset(
+    result = prepare_rvc_dataset(
         str(wav),
-        str(preserve_dir),
-        keep_silence=True,
-        target_length_ms=1000,
+        temp_dir,
+        target_length_ms=10000,
         silence_thresh=-16,
         min_silence_len=200,
-        cut_mode=CUT_MODE_HARD,
-    )
-    trim_count = prepare_rvc_dataset(
-        str(wav),
-        str(trim_dir),
-        keep_silence=100,
-        target_length_ms=1000,
-        silence_thresh=-16,
-        min_silence_len=200,
-        cut_mode=CUT_MODE_HARD,
+        compress_pauses_over_ms=400,
+        shorten_pauses_by_ms=400,
     )
 
-    assert preserve_count == trim_count == 2
-
-    preserved_first = AudioSegment.from_file(
-        os.path.join(resolve_output_folder(str(wav), str(preserve_dir)), "chunk_0000.wav")
-    )
-    trimmed_first = AudioSegment.from_file(
-        os.path.join(resolve_output_folder(str(wav), str(trim_dir)), "chunk_0000.wav")
-    )
-
-    assert 1450 <= len(preserved_first) <= 1550
-    assert 1050 <= len(trimmed_first) <= 1150
+    assert result == 1
+    output_dir = resolve_output_folder(str(wav), temp_dir)
+    chunk = AudioSegment.from_file(os.path.join(output_dir, "chunk_0000.wav"))
+    assert len(chunk) == 2600
 
 
-def test_prepare_rvc_dataset_refuses_voiced_dips_without_absolute_silence(tmp_path, temp_dir):
+def test_prepare_rvc_dataset_refuses_voiced_dips_when_threshold_is_strict(tmp_path, temp_dir):
     quiet_voiced = _speech(400, gain_db=-18)
     audio = AudioSegment.silent(duration=5400, frame_rate=16000).set_channels(1)
     audio = audio.overlay(_speech(2500), position=0)
@@ -346,7 +343,7 @@ def test_prepare_rvc_dataset_refuses_voiced_dips_without_absolute_silence(tmp_pa
         str(wav),
         temp_dir,
         target_length_ms=2000,
-        silence_thresh=-16,
+        silence_thresh=-50,
         min_silence_len=200,
     )
 
@@ -404,10 +401,11 @@ def test_worker_thread_batch_processing(temp_dir):
             mock_slice,
             None,
             temp_dir,
-            True,
             120000,
             -16,
             400,
+            400,
+            0,
             batch_list=batch_list,
         )
         worker.run()

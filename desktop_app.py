@@ -4,6 +4,7 @@ import os
 import sys
 import traceback
 from contextlib import suppress
+from html import escape
 
 from logger_config import (
     get_logger,
@@ -14,6 +15,7 @@ from logger_config import (
 
 setup_logging()
 logger = get_logger(__name__)
+HISTORY_SCHEMA_VERSION = 2
 
 logger.info("Application starting... Initializing environment.")
 logger.info(f"Executable path: {sys.executable}")
@@ -67,13 +69,13 @@ if getattr(sys, "frozen", False):
             logger.info("Using Qt plugin path: %s", plugin_root)
             break
 
-from PyQt6.QtCore import QObject, Qt, QThread, QUrl, pyqtSignal, pyqtSlot  # noqa: E402
+from PyQt6.QtCore import QObject, QSignalBlocker, Qt, QThread, QUrl, pyqtSignal, pyqtSlot  # noqa: E402
 from PyQt6.QtGui import QAction  # noqa: E402
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer  # noqa: E402
+from PyQt6.QtNetwork import QNetworkInformation  # noqa: E402,F401
 from PyQt6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
-    QButtonGroup,
     QCheckBox,
     QFileDialog,
     QGroupBox,
@@ -88,7 +90,6 @@ from PyQt6.QtWidgets import (
     QStyle,
     QSystemTrayIcon,
     QTextEdit,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )  # noqa: E402
@@ -243,7 +244,7 @@ class AudioChunkerApp(QMainWindow):
                 background-color: #2c2c2e;
             }
             QGroupBox#sliceGroup::title, QGroupBox#joinGroup::title, QGroupBox#logsGroup::title {
-                color: #8e8e93;
+                color: #5f8fbe;
             }
             QLineEdit, QSpinBox {
                 background-color: #1c1c1e;
@@ -320,22 +321,6 @@ class AudioChunkerApp(QMainWindow):
                 background-color: #293949;
                 color: #667a8f;
             }
-            QPushButton#cutModeSoft, QPushButton#cutModeHard {
-                background-color: #3a3a3c;
-                color: #8e8e93;
-                border: none;
-                border-radius: 6px;
-                padding: 5px 14px;
-                font-size: 12px;
-            }
-            QPushButton#cutModeSoft:hover, QPushButton#cutModeHard:hover {
-                background-color: #48484a;
-                color: #e5e5e7;
-            }
-            QPushButton#cutModeSoft:checked, QPushButton#cutModeHard:checked {
-                background-color: #5f8fbe;
-                color: #ffffff;
-            }
             QPushButton#btnFolder {
                 background-color: transparent;
                 color: #636366;
@@ -361,26 +346,11 @@ class AudioChunkerApp(QMainWindow):
                 background-color: #2c2c2e;
                 color: #48484a;
             }
-            QToolButton#helpChip {
-                background-color: transparent;
-                color: #636366;
-                border: none;
-                font-size: 14px;
-                font-weight: 600;
-                min-width: 20px;
-                max-width: 20px;
-                min-height: 20px;
-                max-height: 20px;
-                padding: 0;
-            }
-            QToolButton#helpChip:hover {
-                color: #aeaeb2;
-            }
             QTextEdit {
                 background-color: #1c1c1e;
                 border: 1px solid #3a3a3c;
                 border-radius: 6px;
-                color: #8e8e93;
+                color: #98f07f;
                 font-family: 'SF Mono', 'Menlo', monospace;
                 font-size: 11px;
                 padding: 8px;
@@ -410,17 +380,6 @@ class AudioChunkerApp(QMainWindow):
                 self.history.get("slice_in", ""),
             )
 
-        # Slice inputs
-        self.slice_in_input = QLineEdit(self.history.get("slice_in", ""))
-        self.slice_in_input.setPlaceholderText("Use folder icon to browse...")
-        self.slice_in_input.textChanged.connect(self.save_history)
-
-        self.slice_out_input = QLineEdit(self.history.get("slice_out", ""))
-        self.slice_out_input.setPlaceholderText("Will be created automatically...")
-        self.slice_out_input.textChanged.connect(self.save_history)
-
-        # Join inputs
-
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
         main_layout = QVBoxLayout(central_widget)
@@ -435,7 +394,9 @@ class AudioChunkerApp(QMainWindow):
         slice_layout.setSpacing(7)
 
         self.chk_batch_slice = QCheckBox("Batch process multiple files")
+        self.chk_batch_slice.setChecked(self.history.get("slice_batch", False))
         self.chk_batch_slice.stateChanged.connect(self.toggle_batch_slice)
+        self.chk_batch_slice.stateChanged.connect(self.save_history)
         slice_layout.addWidget(self.chk_batch_slice)
 
         slice_in_h = QHBoxLayout()
@@ -444,6 +405,7 @@ class AudioChunkerApp(QMainWindow):
         lbl_slice_in.setFixedWidth(84)
         self.slice_in_input = QLineEdit(self.history.get("slice_in", ""))
         self.slice_in_input.setPlaceholderText("Use folder icon to browse...")
+        self.slice_in_input.textChanged.connect(self.save_history)
         btn_open_slice_in = self.create_file_browse_button(self.slice_in_input)
         slice_in_h.addWidget(lbl_slice_in)
         slice_in_h.addWidget(self.slice_in_input)
@@ -456,86 +418,80 @@ class AudioChunkerApp(QMainWindow):
         lbl_slice_out.setFixedWidth(84)
         self.slice_out_input = QLineEdit(self.history.get("slice_out", ""))
         self.slice_out_input.setPlaceholderText("Will be created automatically...")
+        self.slice_out_input.textChanged.connect(self.save_history)
         # Note: Appends standard folder
         btn_open_slice_out = self.create_dir_browse_button(self.slice_out_input, "ready_files")
         slice_out_h.addWidget(lbl_slice_out)
         slice_out_h.addWidget(self.slice_out_input)
         slice_out_h.addWidget(btn_open_slice_out)
         slice_layout.addLayout(slice_out_h)
-        # Settings for Silence
-        self.chk_keep_silence = QCheckBox("Preserve Full Pauses")
-        self.chk_keep_silence.setToolTip(
-            "On: keep full pauses around each cut.\nOff: trim pause edges using the Trim Pauses To setting."
-        )
-        self.chk_keep_silence.setChecked(True)
-        slice_layout.addWidget(self.chk_keep_silence)
 
         silence_settings_widget = QWidget()
         silence_settings_layout = QVBoxLayout(silence_settings_widget)
         silence_settings_layout.setContentsMargins(0, 2, 0, 0)
         silence_settings_layout.setSpacing(4)
 
-        mode_h = QHBoxLayout()
-        cut_mode_tooltip = (
-            "Choose how strict pause detection should be.\n\n"
-            "Noisy Audio: for tracks with hiss or room noise.\n"
-            "Cuts on deep quiet pauses, even without digital zero.\n\n"
-            "True Silence: for clean tracks.\n"
-            "Cuts only where a real digital-zero silence core exists."
-        )
-        self.lbl_cut_mode = QLabel("Pause Detection:")
-        self.lbl_cut_mode.setToolTip(cut_mode_tooltip)
-        self.btn_cut_mode_help = QToolButton()
-        self.btn_cut_mode_help.setObjectName("helpChip")
-        self.btn_cut_mode_help.setText("?")
-        self.btn_cut_mode_help.setToolTip(cut_mode_tooltip)
-        self.cut_mode_group = QButtonGroup(self)
-        self.btn_cut_mode_soft = QPushButton("Noisy Audio")
-        self.btn_cut_mode_soft.setObjectName("cutModeSoft")
-        self.btn_cut_mode_soft.setCheckable(True)
-        self.btn_cut_mode_soft.setToolTip(
-            "Noisy Audio\n\n"
-            "Use this for noisy tracks or recordings with background hiss.\n"
-            "It looks for deep quiet pauses based on threshold + pause length,\n"
-            "even if the waveform never reaches absolute zero."
-        )
-        self.btn_cut_mode_hard = QPushButton("True Silence")
-        self.btn_cut_mode_hard.setObjectName("cutModeHard")
-        self.btn_cut_mode_hard.setCheckable(True)
-        self.btn_cut_mode_hard.setToolTip(
-            "True Silence\n\n"
-            "Use this for clean tracks with real zero-level pauses.\n"
-            "It cuts only where the audio contains a true digital-silence core."
-        )
-        self.cut_mode_group.addButton(self.btn_cut_mode_soft)
-        self.cut_mode_group.addButton(self.btn_cut_mode_hard)
-        saved_cut_mode = self.history.get("slice_mode", smart_slice.CUT_MODE_SOFT)
-        if saved_cut_mode == smart_slice.CUT_MODE_HARD:
-            self.btn_cut_mode_hard.setChecked(True)
-        else:
-            self.btn_cut_mode_soft.setChecked(True)
-        self.cut_mode_group.buttonClicked.connect(self.save_history)
-        mode_h.addWidget(self.lbl_cut_mode)
-        mode_h.addWidget(self.btn_cut_mode_help)
-        mode_h.addWidget(self.btn_cut_mode_soft)
-        mode_h.addWidget(self.btn_cut_mode_hard)
-        mode_h.addStretch()
-        silence_settings_layout.addLayout(mode_h)
+        # Settings for Target Length
+        size_h = QHBoxLayout()
+        self.lbl_size = QLabel("Target Chunk Length (s):")
+        self.lbl_size.setToolTip("Preferred chunk length.\nThe actual cut moves to the nearest valid pause.")
+        self.slider_size = QSlider(Qt.Orientation.Horizontal)
+        self.slider_size.setRange(10, 3600)
+        self.slider_size.setSingleStep(1)
+        self.slider_size.setValue(self.history.get("slice_target_length_s", 120))
 
-        # Silence threshold slider
+        self.input_size = QSpinBox()
+        self.input_size.setRange(10, 3600)
+        self.input_size.setSuffix(" s")
+        self.input_size.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.input_size.setFixedWidth(70)
+        self.input_size.setValue(self.history.get("slice_target_length_s", 120))
+        self.bind_slider_and_spinbox(self.slider_size, self.input_size)
+        self.lbl_size.setFixedWidth(138)
+
+        size_h.addWidget(self.lbl_size)
+        size_h.addWidget(self.slider_size)
+        size_h.addWidget(self.input_size)
+        silence_settings_layout.addLayout(size_h)
+
+        # Minimum pause used for cut placement
+        cut_pause_h = QHBoxLayout()
+        self.lbl_silence = QLabel("Min Pause for Cut (ms):")
+        self.lbl_silence.setToolTip(
+            "Shortest pause that can be used as a cut point.\nLonger values reduce risky cuts on tiny gaps."
+        )
+        self.slider_silence = QSlider(Qt.Orientation.Horizontal)
+        self.slider_silence.setRange(0, 2000)
+        self.slider_silence.setSingleStep(10)
+        self.slider_silence.setValue(self.history.get("slice_min_pause_ms", 200))
+        self.input_silence = QSpinBox()
+        self.input_silence.setRange(0, 2000)
+        self.input_silence.setSuffix(" ms")
+        self.input_silence.setSingleStep(10)
+        self.input_silence.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.input_silence.setFixedWidth(84)
+        self.input_silence.setValue(self.history.get("slice_min_pause_ms", 200))
+        self.bind_slider_and_spinbox(self.slider_silence, self.input_silence)
+        self.lbl_silence.setFixedWidth(138)
+        cut_pause_h.addWidget(self.lbl_silence)
+        cut_pause_h.addWidget(self.slider_silence)
+        cut_pause_h.addWidget(self.input_silence)
+        silence_settings_layout.addLayout(cut_pause_h)
+
+        # Threshold used to detect pauses
         thresh_h = QHBoxLayout()
         self.lbl_thresh = QLabel("Pause Threshold (dB):")
-        self.lbl_thresh.setToolTip("Base loudness level below which audio can count\nas a pause candidate.")
+        self.lbl_thresh.setToolTip("How quiet a region must be to count as a pause.\nLower values are stricter.")
         self.slider_thresh = QSlider(Qt.Orientation.Horizontal)
-        self.slider_thresh.setRange(-60, -10)
+        self.slider_thresh.setRange(-100, -10)
         self.slider_thresh.setSingleStep(1)
-        self.slider_thresh.setValue(-16)
+        self.slider_thresh.setValue(self.history.get("slice_pause_threshold_db", -16))
         self.input_thresh = QSpinBox()
-        self.input_thresh.setRange(-60, -10)
+        self.input_thresh.setRange(-100, -10)
         self.input_thresh.setSuffix(" dB")
         self.input_thresh.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
-        self.input_thresh.setFixedWidth(74)
-        self.input_thresh.setValue(-16)
+        self.input_thresh.setFixedWidth(78)
+        self.input_thresh.setValue(self.history.get("slice_pause_threshold_db", -16))
         self.bind_slider_and_spinbox(self.slider_thresh, self.input_thresh)
         self.lbl_thresh.setFixedWidth(138)
         thresh_h.addWidget(self.lbl_thresh)
@@ -543,89 +499,70 @@ class AudioChunkerApp(QMainWindow):
         thresh_h.addWidget(self.input_thresh)
         silence_settings_layout.addLayout(thresh_h)
 
-        # Silence gap slider
-        gap_h = QHBoxLayout()
-        self.lbl_silence = QLabel("Min Pause (ms):")
-        self.lbl_silence.setToolTip("Shortest quiet span that can count as a pause.")
-        self.slider_silence = QSlider(Qt.Orientation.Horizontal)
-        self.slider_silence.setRange(0, 1000)
-        self.slider_silence.setSingleStep(10)
-        self.slider_silence.setValue(200)
-        self.input_silence = QSpinBox()
-        self.input_silence.setRange(0, 1000)
-        self.input_silence.setSuffix(" ms")
-        self.input_silence.setSingleStep(10)
-        self.input_silence.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
-        self.input_silence.setFixedWidth(80)
-        self.input_silence.setValue(200)
-        self.bind_slider_and_spinbox(self.slider_silence, self.input_silence)
-        self.lbl_silence.setFixedWidth(138)
-        gap_h.addWidget(self.lbl_silence)
-        gap_h.addWidget(self.slider_silence)
-        gap_h.addWidget(self.input_silence)
-        silence_settings_layout.addLayout(gap_h)
+        compression_label = QLabel("Pause Compression")
+        compression_label.setStyleSheet("font-size: 11px; color: #8e8e93; font-weight: 600;")
+        silence_settings_layout.addWidget(compression_label)
 
-        keep_h = QHBoxLayout()
-        self.lbl_keep_edge_silence = QLabel("Trim Pauses To (ms):")
-        self.lbl_keep_edge_silence.setToolTip(
-            "Used only when Preserve Full Pauses is off.\n"
-            "Limits how much leading or trailing pause is kept\n"
-            "around each cut."
+        compress_min_value = max(100, min(5000, self.history.get("slice_pause_compress_min_ms", 400)))
+        shorten_by_value = max(0, min(compress_min_value, self.history.get("slice_pause_shorten_ms", 0)))
+
+        compress_min_h = QHBoxLayout()
+        self.lbl_compress_min = QLabel("Compress pauses over (ms):")
+        self.lbl_compress_min.setToolTip(
+            "Only pauses at or above this length will be shortened.\nUse higher values to affect only long pauses."
         )
-        self.slider_keep_edge_silence = QSlider(Qt.Orientation.Horizontal)
-        self.slider_keep_edge_silence.setRange(0, 1000)
-        self.slider_keep_edge_silence.setSingleStep(10)
-        self.slider_keep_edge_silence.setValue(100)
-        self.slider_keep_edge_silence.setToolTip(self.lbl_keep_edge_silence.toolTip())
-        self.input_keep_edge_silence = QSpinBox()
-        self.input_keep_edge_silence.setRange(0, 1000)
-        self.input_keep_edge_silence.setSuffix(" ms")
-        self.input_keep_edge_silence.setSingleStep(10)
-        self.input_keep_edge_silence.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
-        self.input_keep_edge_silence.setFixedWidth(80)
-        self.input_keep_edge_silence.setValue(100)
-        self.input_keep_edge_silence.setToolTip(self.lbl_keep_edge_silence.toolTip())
-        self.bind_slider_and_spinbox(self.slider_keep_edge_silence, self.input_keep_edge_silence)
-        self.lbl_keep_edge_silence.setFixedWidth(138)
-        keep_h.addWidget(self.lbl_keep_edge_silence)
-        keep_h.addWidget(self.slider_keep_edge_silence)
-        keep_h.addWidget(self.input_keep_edge_silence)
-        silence_settings_layout.addLayout(keep_h)
+        self.slider_compress_min = QSlider(Qt.Orientation.Horizontal)
+        self.slider_compress_min.setRange(100, 5000)
+        self.slider_compress_min.setSingleStep(50)
+        self.slider_compress_min.setPageStep(50)
+        self.slider_compress_min.setValue(compress_min_value)
+        self.input_compress_min = QSpinBox()
+        self.input_compress_min.setRange(100, 5000)
+        self.input_compress_min.setSuffix(" ms")
+        self.input_compress_min.setSingleStep(50)
+        self.input_compress_min.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.input_compress_min.setFixedWidth(84)
+        self.input_compress_min.setValue(compress_min_value)
+        self.bind_slider_and_spinbox(
+            self.slider_compress_min,
+            self.input_compress_min,
+            step=50,
+            on_change=self.update_pause_compression_limits,
+        )
+        self.lbl_compress_min.setFixedWidth(138)
+        compress_min_h.addWidget(self.lbl_compress_min)
+        compress_min_h.addWidget(self.slider_compress_min)
+        compress_min_h.addWidget(self.input_compress_min)
+        silence_settings_layout.addLayout(compress_min_h)
+
+        compress_by_h = QHBoxLayout()
+        self.lbl_compress_by = QLabel("Shorten pauses by (ms):")
+        self.lbl_compress_by.setToolTip(
+            "How much to remove from the center of each eligible pause.\n0 ms keeps pauses unchanged."
+        )
+        self.slider_compress_by = QSlider(Qt.Orientation.Horizontal)
+        self.slider_compress_by.setRange(0, compress_min_value)
+        self.slider_compress_by.setSingleStep(10)
+        self.slider_compress_by.setPageStep(10)
+        self.slider_compress_by.setValue(shorten_by_value)
+        self.input_compress_by = QSpinBox()
+        self.input_compress_by.setRange(0, compress_min_value)
+        self.input_compress_by.setSuffix(" ms")
+        self.input_compress_by.setSingleStep(10)
+        self.input_compress_by.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.input_compress_by.setFixedWidth(84)
+        self.input_compress_by.setValue(shorten_by_value)
+        self.bind_slider_and_spinbox(self.slider_compress_by, self.input_compress_by, step=10)
+        self.update_pause_compression_limits(compress_min_value)
+        self.lbl_compress_by.setFixedWidth(138)
+        compress_by_h.addWidget(self.lbl_compress_by)
+        compress_by_h.addWidget(self.slider_compress_by)
+        compress_by_h.addWidget(self.input_compress_by)
+        silence_settings_layout.addLayout(compress_by_h)
 
         slice_layout.addWidget(silence_settings_widget)
-        self.silence_settings_widget = silence_settings_widget
-        self.edge_silence_controls = [
-            self.lbl_keep_edge_silence,
-            self.slider_keep_edge_silence,
-            self.input_keep_edge_silence,
-        ]
-        self.chk_keep_silence.stateChanged.connect(self.toggle_silence_settings)
-        self.toggle_silence_settings(self.chk_keep_silence.checkState())
 
-        logger.info("Slice block (including silence settings) built")
-
-        # Settings for Target Length
-        size_h = QHBoxLayout()
-        self.lbl_size = QLabel("Target Length (s):")
-        self.lbl_size.setToolTip("Preferred chunk length.\nThe actual cut moves to the nearest valid pause.")
-        self.slider_size = QSlider(Qt.Orientation.Horizontal)
-        self.slider_size.setRange(10, 3600)
-        self.slider_size.setSingleStep(1)
-        self.slider_size.setValue(120)  # 120s = 2 min default
-
-        self.input_size = QSpinBox()
-        self.input_size.setRange(10, 3600)
-        self.input_size.setSuffix(" s")
-        self.input_size.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
-        self.input_size.setFixedWidth(70)
-        self.input_size.setValue(120)
-        self.bind_slider_and_spinbox(self.slider_size, self.input_size)
-        self.lbl_size.setFixedWidth(138)
-
-        size_h.addWidget(self.lbl_size)
-        size_h.addWidget(self.slider_size)
-        size_h.addWidget(self.input_size)
-        slice_layout.addLayout(size_h)
+        logger.info("Slice block (including pause settings) built")
 
         self.btn_slice = QPushButton("Start Slicing")
         self.btn_slice.setObjectName("btnAction")
@@ -693,6 +630,7 @@ class AudioChunkerApp(QMainWindow):
         lbl_join_in.setFixedWidth(84)
         self.join_in_input = QLineEdit(self.history.get("join_in", ""))
         self.join_in_input.setPlaceholderText("Browse for chunks...")
+        self.join_in_input.textChanged.connect(self.save_history)
         btn_open_join_in = self.create_dir_browse_button(self.join_in_input)
         join_in_h.addWidget(lbl_join_in)
         join_in_h.addWidget(self.join_in_input)
@@ -715,6 +653,7 @@ class AudioChunkerApp(QMainWindow):
         lbl_join_out.setFixedWidth(84)
         self.join_out_input = QLineEdit(self.history.get("join_out", ""))
         self.join_out_input.setPlaceholderText("Will be created automatically...")
+        self.join_out_input.textChanged.connect(self.save_history)
         # Note: Appends standard folder
         btn_open_join_out = self.create_dir_browse_button(self.join_out_input, "joined_files")
         join_out_h.addWidget(lbl_join_out)
@@ -737,7 +676,10 @@ class AudioChunkerApp(QMainWindow):
         self.console.setReadOnly(True)
         self.console.setMinimumHeight(92)
         self.console.setMaximumHeight(112)
-        self.console.append("Awaiting commands...\nClosing the window will minimize the app to the Menu Bar.\n")
+        self.append_console_message(
+            "Awaiting commands...\nClosing the window will minimize the app to the Menu Bar.",
+            color="#b7bec7",
+        )
         logs_layout.addWidget(self.console)
         main_layout.addWidget(logs_group)
 
@@ -749,14 +691,57 @@ class AudioChunkerApp(QMainWindow):
         self.log_stream.new_text.connect(self.log)
         sys.stdout = self.log_stream
         sys.stderr = self.log_stream
+        setup_logging(log_file=resolve_writable_log_path("AudioChunker_app.log"))
+        logger.info("GUI logging connected.")
 
         if self._pending_preview_folder:
             self.load_chunks_for_preview(self._pending_preview_folder)
             self._pending_preview_folder = None
 
-    def bind_slider_and_spinbox(self, slider, spinbox):
-        slider.valueChanged.connect(spinbox.setValue)
-        spinbox.valueChanged.connect(slider.setValue)
+    def bind_slider_and_spinbox(self, slider, spinbox, step=None, on_change=None):
+        effective_step = max(1, step or spinbox.singleStep() or 1)
+
+        def snap_value(value):
+            minimum = spinbox.minimum()
+            maximum = spinbox.maximum()
+            snapped = minimum + round((value - minimum) / effective_step) * effective_step
+            return max(minimum, min(maximum, snapped))
+
+        def sync_from_slider(value):
+            snapped = snap_value(value)
+            with QSignalBlocker(slider):
+                slider.setValue(snapped)
+            with QSignalBlocker(spinbox):
+                spinbox.setValue(snapped)
+            if on_change is not None:
+                on_change(snapped)
+            self.save_history()
+
+        def sync_from_spinbox(value):
+            snapped = snap_value(value)
+            with QSignalBlocker(spinbox):
+                spinbox.setValue(snapped)
+            with QSignalBlocker(slider):
+                slider.setValue(snapped)
+            if on_change is not None:
+                on_change(snapped)
+            self.save_history()
+
+        slider.valueChanged.connect(sync_from_slider)
+        spinbox.valueChanged.connect(sync_from_spinbox)
+        sync_from_spinbox(spinbox.value())
+
+    def update_pause_compression_limits(self, max_shorten_ms):
+        max_shorten_ms = max(0, int(max_shorten_ms))
+
+        if not hasattr(self, "slider_compress_by") or not hasattr(self, "input_compress_by"):
+            return
+
+        self.slider_compress_by.setMaximum(max_shorten_ms)
+        self.input_compress_by.setMaximum(max_shorten_ms)
+
+        if self.input_compress_by.value() > max_shorten_ms:
+            self.input_compress_by.setValue(max_shorten_ms)
 
     def create_file_browse_button(self, line_edit, filter="Audio Files (*.wav *.mp3 *.m4a *.flac);;All Files (*)"):
         btn = QPushButton("…")
@@ -798,30 +783,53 @@ class AudioChunkerApp(QMainWindow):
             self.show_error_banner(f"Failed to open directory picker: {e}")
 
     def load_history(self):
-        if os.path.exists(self.history_path):
-            try:
-                if os.path.getsize(self.history_path) == 0:
-                    return {}
-                with open(self.history_path, encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception as e:
-                logger.warning("Failed to read history from %s: %s", self.history_path, e)
-                return {}
-        return {
+        defaults = {
+            "schema_version": HISTORY_SCHEMA_VERSION,
             "slice_in": "",
             "slice_out": "",
-            "slice_mode": smart_slice.CUT_MODE_SOFT,
+            "slice_batch": False,
+            "slice_target_length_s": 120,
+            "slice_min_pause_ms": 200,
+            "slice_pause_threshold_db": -20,
+            "slice_pause_compress_min_ms": 100,
+            "slice_pause_shorten_ms": 0,
             "join_in": "",
             "join_out": "",
         }
 
+        if os.path.exists(self.history_path):
+            try:
+                if os.path.getsize(self.history_path) == 0:
+                    return defaults
+                with open(self.history_path, encoding="utf-8") as f:
+                    data = json.load(f)
+
+                if data.get("schema_version") != HISTORY_SCHEMA_VERSION:
+                    return defaults
+
+                merged = defaults.copy()
+                merged.update(data)
+                return merged
+            except Exception as e:
+                logger.warning("Failed to read history from %s: %s", self.history_path, e)
+                return defaults
+        return defaults
+
     def save_history(self, *_args):
         history = {
+            "schema_version": HISTORY_SCHEMA_VERSION,
             "slice_in": self.slice_in_input.text().strip(),
             "slice_out": self.slice_out_input.text().strip(),
-            "slice_mode": self.current_cut_mode(),
-            "join_in": self.join_in_input.text().strip(),
-            "join_out": self.join_out_input.text().strip(),
+            "slice_batch": self.chk_batch_slice.isChecked() if hasattr(self, "chk_batch_slice") else False,
+            "slice_target_length_s": self.input_size.value() if hasattr(self, "input_size") else 120,
+            "slice_min_pause_ms": self.input_silence.value() if hasattr(self, "input_silence") else 200,
+            "slice_pause_threshold_db": self.input_thresh.value() if hasattr(self, "input_thresh") else -16,
+            "slice_pause_compress_min_ms": self.input_compress_min.value()
+            if hasattr(self, "input_compress_min")
+            else 400,
+            "slice_pause_shorten_ms": self.input_compress_by.value() if hasattr(self, "input_compress_by") else 0,
+            "join_in": self.join_in_input.text().strip() if hasattr(self, "join_in_input") else "",
+            "join_out": self.join_out_input.text().strip() if hasattr(self, "join_out_input") else "",
         }
         try:
             with open(self.history_path, "w", encoding="utf-8") as f:
@@ -915,14 +923,19 @@ class AudioChunkerApp(QMainWindow):
     def show_error_banner(self, message):
         # Append an error message to the console widget (QTextEdit)
         try:
-            self.console.append(f"ERROR: {message}")
+            self.append_console_message(f"ERROR: {message}", color="#ff7b72")
         except Exception:
             logger.error(message)
 
-    def current_cut_mode(self):
-        if hasattr(self, "btn_cut_mode_hard") and self.btn_cut_mode_hard.isChecked():
-            return smart_slice.CUT_MODE_HARD
-        return smart_slice.CUT_MODE_SOFT
+    def append_console_message(self, text, color=None, bold=False):
+        if not text:
+            return
+
+        safe_text = escape(str(text)).replace("\n", "<br>")
+        color = color or "#98f07f"
+        weight = "600" if bold else "400"
+        self.console.append(f'<span style="color:{color}; font-weight:{weight};">{safe_text}</span>')
+        self.console.ensureCursorVisible()
 
     def log(self, text):
         """Append stdout/stderr text to the GUI console."""
@@ -933,21 +946,28 @@ class AudioChunkerApp(QMainWindow):
             # Avoid filling console with empty lines
             if s.strip() == "":
                 return
-            # QTextEdit.append will add a new line automatically
-            self.console.append(s)
+
+            upper = s.upper()
+            is_final_success = "PROCESS COMPLETED SUCCESSFULLY!" in upper
+            is_final_failure = "PROCESS FAILED" in upper
+
+            if is_final_success:
+                color = "#7dff6b"
+            elif is_final_failure:
+                color = "#ff5f56"
+            elif "CRITICAL" in upper or "ERROR" in upper:
+                color = "#ff7b72"
+            elif "WARNING" in upper or "WARN" in upper:
+                color = "#ffd166"
+            elif "DONE" in upper or "SUCCESS" in upper or "COMPLETED" in upper or "INFO" in upper:
+                color = "#98f07f"
+            else:
+                color = "#cfd6dd"
+
+            self.append_console_message(s, color=color, bold=is_final_success or is_final_failure)
         except Exception:
             with suppress(Exception):
                 logger.info(text)
-
-    def toggle_silence_settings(self, state):
-        # Preserve mode keeps full pauses; trim mode caps the silence kept around cuts.
-        try:
-            is_preserved = self.chk_keep_silence.isChecked()
-            if hasattr(self, "edge_silence_controls"):
-                for widget in self.edge_silence_controls:
-                    widget.setEnabled(not is_preserved)
-        except Exception as e:
-            logger.warning(f"toggle_silence_settings failed: {e}")
 
     def folder_has_chunks(self, folder):
         if not folder or not os.path.isdir(folder):
@@ -1046,12 +1066,11 @@ class AudioChunkerApp(QMainWindow):
         self.btn_slice.setEnabled(False)
         self.btn_join.setEnabled(False)
 
-        keep_sil_val = True if self.chk_keep_silence.isChecked() else self.input_keep_edge_silence.value()
-
         silence_thresh = self.input_thresh.value()
         min_silence_len = self.input_silence.value()
         target_len_ms = self.input_size.value() * 1000
-        cut_mode = self.current_cut_mode()
+        compress_over_ms = self.input_compress_min.value()
+        shorten_pauses_ms = self.input_compress_by.value()
 
         # Create worker with batch_list
         # We pass the output folder and settings as the base args, then the worker iterates through in_list
@@ -1059,11 +1078,11 @@ class AudioChunkerApp(QMainWindow):
             smart_slice.prepare_rvc_dataset,
             None,  # Placeholder for input_file, will be replaced by current item in batch
             out_folder,
-            keep_sil_val,
             target_len_ms,
             silence_thresh,
             min_silence_len,
-            cut_mode,
+            compress_over_ms,
+            shorten_pauses_ms,
             batch_list=in_list,
         )
         self.worker.progress_signal.connect(self.update_batch_progress)

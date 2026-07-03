@@ -401,14 +401,14 @@ def prepare_rvc_dataset(
         logger.info(
             "Computed %d cut points: %s",
             len(cut_points),
-            ", ".join(f"{cp / 1000.0:.1f}s({m})" for cp, m in zip(cut_points, cut_methods, strict=False)),
+            ", ".join(f"{cp / 1000.0:.1f}s({m})" for cp, m in zip(cut_points, cut_methods)),  # noqa: B905
         )
 
     # ── Step 3: slice ─────────────────────────────────────────────────
     boundaries = [0] + cut_points + [audio_length]
     output_chunks = []
 
-    for start_ms, end_ms in zip(boundaries, boundaries[1:], strict=False):
+    for start_ms, end_ms in zip(boundaries, boundaries[1:]):  # noqa: B905
         chunk = audio[start_ms:end_ms]
         if len(chunk) > 0 and shorten_pauses_by_ms > 0 and compress_pauses_over_ms > 0:
             chunk = _compress_pause_regions(

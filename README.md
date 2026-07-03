@@ -18,6 +18,14 @@ Audio Chunker is a desktop application for slicing and joining audio files. It u
 
 ## Quick Start (run from source)
 
+### Double-click launcher on macOS
+
+Double-click `Launch Audio Chunker.command` in Finder.
+
+The launcher creates `.venv` if it is missing, installs `requirements.txt`, and starts `desktop_app.py`.
+
+### Terminal launch
+
 1. Create and activate a virtual environment:
 
 ```bash

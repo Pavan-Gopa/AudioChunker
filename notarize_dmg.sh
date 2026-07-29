@@ -64,14 +64,18 @@ if [ ! -f "$DMG_PATH" ]; then
     exit 1
 fi
 
-mapfile -t AUTH_ARGS < <(build_auth_args) || {
+AUTH_ARGS=()
+while IFS= read -r line; do
+    AUTH_ARGS+=("$line")
+done < <(build_auth_args)
+if [ "${#AUTH_ARGS[@]}" -eq 0 ]; then
     echo "❌ Missing notarization credentials."
     echo "Use one of these approaches:"
     echo "  1. NOTARY_PROFILE=AudioChunkerNotary"
     echo "  2. APPLE_ID=... TEAM_ID=... APPLE_PASSWORD=..."
     echo "  3. APPSTORE_KEY_PATH=... APPSTORE_KEY_ID=... APPSTORE_ISSUER_ID=..."
     exit 1
-}
+fi
 
 echo "Submitting DMG for notarization: $DMG_PATH"
 xcrun notarytool submit "$DMG_PATH" "${AUTH_ARGS[@]}" --wait --timeout 30m

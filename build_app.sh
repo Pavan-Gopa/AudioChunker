@@ -317,6 +317,8 @@ else
   echo "  ⚠️ ffprobe not found; compressed formats may fail to open in the packaged app"
 fi
 
+[ -f "history.json" ] || touch "history.json"
+
 "$PYTHON_BIN" -m PyInstaller --windowed --noconfirm --noconsole --onedir \
     --name="AudioChunker" \
     --clean \
@@ -325,7 +327,6 @@ fi
     --version-file="$VERSION_FILE" \
     --osx-bundle-identifier="com.audiochunker.app" \
     --add-data "history.json:." \
-  --add-data "history.json:." \
   $FFMPEG_ADD_BINARY \
   $FFPROBE_ADD_BINARY \
     --add-data "$PLATFORMS_PLUGIN_PATH:PyQt6/Qt6/plugins/platforms" \
@@ -385,8 +386,8 @@ rm -f "$VERSION_FILE"
       if [ -d "$FWDIR" ]; then
         echo "  🔗 Creating compatibility symlinks for FFmpeg libs (if necessary) in $FWDIR..."
         create_link() {
-          src=$(ls "$FWDIR/$1"* 2>/dev/null | head -n1)
-          if [ -n "$src" ]; then
+          src=$(ls "$FWDIR/$1"* 2>/dev/null | grep -v "$2" | head -n1 || true)
+          if [ -n "$src" ] && [ "$(basename "$src")" != "$2" ]; then
             ln -sf "$(basename "$src")" "$FWDIR/$2" 2>/dev/null || true
             echo "    -> Created $2 -> $(basename "$src")"
           fi
@@ -400,6 +401,58 @@ rm -f "$VERSION_FILE"
       fi
     fi
   done
+
+if [ -n "${CODESIGN_IDENTITY:-}" ] && [ -d "dist/AudioChunker.app" ]; then
+    ENTITLEMENTS_FILE="${ENTITLEMENTS:-$(pwd)/entitlements.plist}"
+    SIGN_OPTS=(--force --timestamp --options runtime --sign "$CODESIGN_IDENTITY")
+    if [ -f "$ENTITLEMENTS_FILE" ]; then
+        SIGN_OPTS+=(--entitlements "$ENTITLEMENTS_FILE")
+        echo "  📋 Using entitlements: $ENTITLEMENTS_FILE"
+    fi
+
+    echo "  🔏 Signing dist/AudioChunker.app with $CODESIGN_IDENTITY (inside-out)..."
+    rm -rf "dist/AudioChunker.app/Contents/_CodeSignature"
+
+    # Helper: sign a single item, falling back to no-entitlements on failure.
+    sign_item() {
+        codesign "${SIGN_OPTS[@]}" "$1" 2>/dev/null || \
+            codesign --force --timestamp --options runtime --sign "$CODESIGN_IDENTITY" "$1" 2>/dev/null || true
+    }
+
+    # 1) Sign every Mach-O *file* inside the bundle (deepest paths first).
+    echo "  🔍 Signing Mach-O files (inside-out)..."
+    SIGNED_COUNT=0
+    while IFS= read -r -d '' binfile; do
+        sign_item "$binfile"
+        SIGNED_COUNT=$((SIGNED_COUNT + 1))
+    done < <(find "dist/AudioChunker.app" -type f -print0 | while IFS= read -r -d '' f; do
+        if file "$f" 2>/dev/null | grep -q 'Mach-O'; then
+            printf '%s\0' "$f"
+        fi
+    done | sort -rz)
+    echo "  ✅ Signed $SIGNED_COUNT Mach-O files."
+
+    # 2) Sign every .framework bundle (deepest first — inner frameworks before outer).
+    echo "  🔍 Signing .framework bundles (inside-out)..."
+    FW_COUNT=0
+    while IFS= read -r -d '' fw; do
+        sign_item "$fw"
+        FW_COUNT=$((FW_COUNT + 1))
+    done < <(find "dist/AudioChunker.app" -type d -name "*.framework" -print0 | sort -rz)
+    echo "  ✅ Signed $FW_COUNT framework bundles."
+
+    # 3) Sign the .app bundle itself (outermost layer — must be last).
+    echo "  🔏 Signing the .app bundle..."
+    codesign "${SIGN_OPTS[@]}" "dist/AudioChunker.app"
+
+    # 4) Verify the signature.
+    echo "  🔍 Verifying signature..."
+    if codesign --verify --deep --strict --verbose=2 "dist/AudioChunker.app" 2>&1; then
+        echo "  ✅ Signature verification passed."
+    else
+        echo "  ⚠️  Signature verification reported issues (see above)."
+    fi
+fi
 
 if [ $? -eq 0 ]; then
     echo "3. Очистка временных файлов сборки..."

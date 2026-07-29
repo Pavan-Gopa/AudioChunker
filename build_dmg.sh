@@ -62,12 +62,37 @@ sign_if_requested() {
         return
     fi
 
+    local ENTITLEMENTS_FILE="${ENTITLEMENTS:-$PROJECT_DIR/entitlements.plist}"
+    local SIGN_OPTS=(--force --timestamp --options runtime --sign "$SIGN_IDENTITY")
+    if [ -f "$ENTITLEMENTS_FILE" ]; then
+        SIGN_OPTS+=(--entitlements "$ENTITLEMENTS_FILE")
+    fi
+
+    sign_item() {
+        codesign "${SIGN_OPTS[@]}" "$1" 2>/dev/null || \
+            codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "$1" 2>/dev/null || true
+    }
+
     echo "Signing $(basename "$target") with identity: $SIGN_IDENTITY"
     if [[ "$target" == *.app ]]; then
-        codesign --force --deep --options runtime --sign "$SIGN_IDENTITY" "$target"
-        codesign --verify --deep --strict "$target"
+        rm -rf "$target/Contents/_CodeSignature"
+        # 1) Sign all Mach-O files (inside-out)
+        while IFS= read -r -d '' binfile; do
+            sign_item "$binfile"
+        done < <(find "$target" -type f -print0 | while IFS= read -r -d '' f; do
+            if file "$f" 2>/dev/null | grep -q 'Mach-O'; then
+                printf '%s\0' "$f"
+            fi
+        done | sort -rz)
+        # 2) Sign all .framework bundles (inside-out)
+        while IFS= read -r -d '' fw; do
+            sign_item "$fw"
+        done < <(find "$target" -type d -name "*.framework" -print0 | sort -rz)
+        # 3) Sign the .app bundle itself last
+        codesign "${SIGN_OPTS[@]}" "$target"
+        codesign --verify --deep --strict --verbose=2 "$target"
     else
-        codesign --force --sign "$SIGN_IDENTITY" "$target"
+        codesign --force --timestamp --sign "$SIGN_IDENTITY" "$target"
         codesign --verify --verbose=2 "$target"
     fi
 }

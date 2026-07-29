@@ -2,6 +2,33 @@
 
 Audio Chunker is a desktop application for slicing and joining audio files. It uses silence detection to create sensible chunks, allows previewing results, and can re-join segments into a final audio file. The GUI is implemented in `desktop_app.py`; core processing logic is in `smart_slice.py` and `smart_join.py`.
 
+---
+
+## 📥 Installation (macOS — Apple Silicon)
+
+### Option 1 — Direct Download (easiest)
+
+Download the DMG from the [latest release](https://github.com/Pavan-Gopa/AudioChunker/releases/latest), open it, and drag **Audio Chunker** into your Applications folder.
+
+> ✅ Signed with Apple Developer ID · Notarized by Apple · No dependencies needed
+
+### Option 2 — Terminal Install (one command)
+
+Open **Terminal** and paste this:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Pavan-Gopa/AudioChunker/main/install.sh | bash
+```
+
+This downloads the latest version, installs it to `/Applications`, and cleans up automatically.
+
+### Requirements
+
+- macOS 12 (Monterey) or later
+- Apple Silicon Mac (M1 / M2 / M3 / M4)
+
+---
+
 ## Key Features
 
 - **Smart Slicing** — split audio by silence and stitch small fragments up to a target length.
@@ -231,7 +258,8 @@ The join step writes results into a source-named subfolder under the output base
 - Compressed formats fail to load/export (MP3/M4A/FLAC/OGG):
   - Ensure `ffmpeg` is available — system `which ffmpeg` or bundled `dist/ffmpeg-bundle/ffmpeg` / `dist/AudioChunker.app/Contents/Frameworks/ffmpeg`.
 
-- Gatekeeper on macOS blocks app: open System Settings → Privacy & Security and allow the app, or run from terminal.
+- Gatekeeper on macOS blocks app:
+  - The distributed app is signed and notarized, so this should not happen. If it does, open System Settings → Privacy & Security and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/AudioChunker.app` in Terminal.
 
 ## Tests & validation
 
@@ -241,6 +269,3 @@ The join step writes results into a source-named subfolder under the output base
 ## Contributing
 
 - Open issues and PRs. Please run tests and lint before submitting.
-
----
-If you'd like, I can add example screenshots or an automated smoke test that runs `prepare_rvc_dataset` on the included test file and asserts expected output. Let me know which you prefer.
